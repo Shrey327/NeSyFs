@@ -1,0 +1,41 @@
+.toolbar, .filters, .identity, .filters label { display: flex; align-items: center; gap: 12px; }
+.toolbar, .filters { flex-wrap: wrap; }
+.toolbar { justify-content: space-between; }
+.filters { min-width: 0; gap: 8px; }
+.filters label { font-size: 14px; gap: 6px; padding: 6px; }
+select, input[type="search"] { font: 550 14px var(--font); background: var(--panel-2); color: var(--ink); min-height: 42px; border: 1px solid var(--line); border-radius: 14px; max-width: min(100%, 410px); padding: 0 12px; }
+.scroll { overflow: auto; margin: 18px 0 12px; }
+table { width: 100%; border-spacing: 0; text-align: left; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { padding: 13px; white-space: nowrap; border-bottom: 1px solid var(--line); }
+th { text-align: left; }
+thead th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--panel-2); }
+th:first-child { position: sticky; left: 0; background: var(--panel); }
+thead th:first-child { background: var(--panel-2); border-radius: 12px 0 0 12px; }
+thead th:last-child { border-radius: 0 12px 12px 0; }
+a { color: inherit; }
+table a { font-weight: 650; text-decoration: none; color: var(--ink); }
+table a:hover { text-decoration: underline; }
+input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; cursor: pointer; }
+tr:has(input:checked) > * { background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+small { display: block; color: var(--muted); font-size: 12px; font-weight: 450; }
+.missing, .available { font-size: 13px; }
+.missing { color: var(--muted); }
+.missing::before, .available::before { display: inline-block; content: ""; width: 7px; height: 7px; background: var(--line-strong); border-radius: 50%; margin-right: 7px; }
+.available::before { background: var(--ok); }
+.hint, .guide { margin: 14px 0; color: var(--muted); font-size: 13px; }
+.guide { margin-bottom: 0; }
+.guide summary { cursor: pointer; color: var(--ink); font-weight: 650; }
+.guide p { margin: 8px 0; max-width: 900px; }
+#matrix td:nth-child(n+4) { font-weight: 650; background: linear-gradient(to right, var(--ok-soft) var(--rate, 0%), transparent 0); }
+#matrix small { color: var(--warn); }
+@media(max-width: 700px) {
+  th, td { padding: 10px 8px; font-size: 13px; }
+  .identity { gap: 6px; }
+  .toolbar .primary { width: 100%; }
+}
+
+input[type="search"] { width: 175px; }
+@media(max-width: 700px) {
+  input[type="search"] { width: 100%; }
+  .scroll::before { content: "Scroll sideways for all columns →"; display: block; color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+}

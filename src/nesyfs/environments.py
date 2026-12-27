@@ -4,6 +4,23 @@ from __future__ import annotations
 class KitchenDemoEnvironment:
     """Tiny local environment for trying the full action/observation loop."""
 
+    rules = (
+        "\nCommands and requirements:\n"
+        "- take apple: requires empty hands and the apple on the table.\n"
+        "- open fridge: requires a closed fridge. It does not move the apple.\n"
+        "- put apple in fridge: you must be holding the apple AND the fridge must be open.\n"
+        "Check both your hands and the door against the current state before choosing an action."
+    )
+
+    def decision_context(self, previous_action=None, outcome=None):
+        """The simple demo shows the full kitchen. Lab tasks have separate visibility rules."""
+        state = self.observe()
+        if not self.holding_apple:
+            state += " Your hands are empty. You are not holding the apple."
+        if previous_action and outcome:
+            return f"Result of your last action '{previous_action}': {outcome}\nCurrent state: {state}"
+        return state
+
     def __init__(self):
         self.apple_location = "table"
         self.holding_apple = False

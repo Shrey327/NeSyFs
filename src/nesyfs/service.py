@@ -3,7 +3,7 @@ from __future__ import annotations
 from math import ceil
 from typing import Callable, Protocol
 
-from nesyfs.knowledge_graph import Neo4jKnowledgeGraph
+from nesyfs.knowledge_graph import MemoryKnowledgeGraph, Neo4jKnowledgeGraph
 from nesyfs.llm import NeSyFSLanguageModel
 from nesyfs.models import StepResult
 from nesyfs.planner import TSMCPlanner
@@ -20,7 +20,7 @@ class NeSyFSAgent:
     def __init__(
         self,
         llm: NeSyFSLanguageModel,
-        graph: Neo4jKnowledgeGraph,
+        graph: Neo4jKnowledgeGraph | MemoryKnowledgeGraph,
         planner: TSMCPlanner,
         reflection_limit: int = 3,
         reflection_samples: int = 5,

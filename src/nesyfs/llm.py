@@ -9,6 +9,7 @@ from langchain.agents import create_agent
 from langchain_openai import ChatOpenAI
 from pydantic import ValidationError
 
+from nesyfs.catalog import HF_CARDS, PROVIDERS
 from nesyfs.config import MLX_PROVIDERS
 from nesyfs.models import (
     ActionProposal,
@@ -45,11 +46,11 @@ def _reject_reasoning_markers(value) -> None:
             _reject_reasoning_markers(item)
 
 
-def _structured(model: ChatOpenAI, schema, prompt: str, local: bool = False,
+def _structured(model: ChatOpenAI, schema, prompt: str, prompt_json: bool = False,
                 max_tokens: int | None = None, stats: dict | None = None):
     stats = {} if stats is None else stats
-    if local:
-        # MLX's OpenAI-compatible server does not constrain JSON-schema output.
+    if prompt_json:
+        # MLX and routed HF providers do not uniformly enforce JSON schemas.
         # One correction is allowed; invalid schemas are never silently accepted.
         messages = [
             ("system", "Return only a valid JSON object matching this schema. "
@@ -116,10 +117,22 @@ class NeSyFSLanguageModel:
         # Exact-prompt memo for local greedy decoding: identical prompts (reflection
         # votes, identical planner particles) give identical output, so regenerate nothing.
         self._memo: OrderedDict = OrderedDict()
-        if provider != "openai" and provider not in MLX_PROVIDERS:
+        if provider not in PROVIDERS:
             raise ValueError("Unsupported model provider")
         self._local = provider in MLX_PROVIDERS
-        if self._local:
+        self._prompt_json = self._local or provider in HF_CARDS
+        if provider in HF_CARDS:
+            if model_name != HF_CARDS[provider].repo or not api_key:
+                raise ValueError("Expected a catalog model and HF_TOKEN")
+            # LangChain rewrites max_tokens to OpenAI's max_completion_tokens.
+            # The HF router documents max_tokens, so pass it through unchanged.
+            effort = HF_CARDS[provider].effort
+            options = dict(model=model_name, api_key=api_key, base_url="https://router.huggingface.co/v1",
+                           use_responses_api=False, timeout=120, max_retries=0,
+                           extra_body={"max_tokens": 4096 if effort == "low" else 768})
+            if effort:
+                options["reasoning_effort"] = effort
+        elif self._local:
             expected_model, base_url, _ = MLX_PROVIDERS[provider]
             if model_name != expected_model:
                 raise ValueError("Unexpected local model")
@@ -142,7 +155,7 @@ class NeSyFSLanguageModel:
                 "and a short rationale. If commands are listed, use one concrete command; "
                 "replace angle-bracket placeholders with actual names."
         )
-        if not self._local:
+        if not self._prompt_json:
             self._fast_agent = create_agent(
                 model=self.model,
                 tools=[],
@@ -159,7 +172,7 @@ class NeSyFSLanguageModel:
             f"Relevant belief graph facts:\n{_facts_text(facts)}\n\n"
             f"Reflection feedback on the previous proposal:\n{feedback or 'None'}"
         )
-        if self._local or (sampled and self.sample_temperature) or (not sampled and self.policy_temperature):
+        if self._prompt_json or (sampled and self.sample_temperature) or (not sampled and self.policy_temperature):
             return self._call("propose", ActionProposal, self._policy_prompt + "\n\n" + prompt, sampled=sampled)
         def remote(stats):
             result = self._fast_agent.invoke({"messages": [{"role": "user", "content": prompt}]})
@@ -182,7 +195,7 @@ class NeSyFSLanguageModel:
             memo = False
             value = (run(stats) if run else _structured(
                 self.sampler if sampled else self.policy_model if kind == "propose" else self.model,
-                schema, prompt, local=self._local,
+                schema, prompt, prompt_json=self._prompt_json,
                 max_tokens=LOCAL_MAX_TOKENS.get(kind) if self._local else None, stats=stats))
             _reject_reasoning_markers(value)
             if memoize:

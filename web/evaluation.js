@@ -50,28 +50,30 @@
     if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
     return data;
   }
-  function selectedProvider() {
-    return config?.providers?.find(provider => provider.id === ui.provider.value);
-  }
-  function updateProviderStatus() {
-    const provider = selectedProvider();
-    if (!provider) {
-      ui.providerStatus.textContent = 'Provider status is unavailable; check again before starting.';
-      ui.providerStatus.classList.add('unavailable');
-      return;
-    }
-    const label = provider.id === 'openai' ? 'Remote · API calls may incur charges' : 'Local · no silent cloud fallback';
-    const availability = provider.ready ? (provider.id === 'openai' ? 'Configured; live access not yet verified' : 'Server and model detected; compatibility not guaranteed') : 'Unavailable';
-    ui.providerStatus.textContent = safeText([label, availability, provider.model, provider.detail].filter(Boolean).join(' · '));
-    ui.providerStatus.classList.toggle('unavailable', !provider.ready);
+  const query = new URLSearchParams(location.search);
+  function selectedModels() {
+    const ids = [...ui.provider.querySelectorAll('input:checked')].map(input => input.value);
+    return config?.providers.filter(model => ids.includes(model.id)) || [];
   }
   function updateControls() {
-    ui.button.disabled = running || !config || !selectedProvider()?.ready;
+    const picks = selectedModels(), missing = picks.filter(p => !p.ready), tasks = selectedTasks();
+    const cost = picks.some(p => p.remote) ? 'Remote models may make multiple paid calls per decision. Access is unverified.' : 'Local inference only.';
+    const help = missing.map(p => p.id === 'openai' ? 'Set OPENAI_API_KEY in .env and restart.' : p.detail);
+    if (picks.some(p => p.effort === 'low')) help.push('Qwen3.8 2.4T allows 4,096 output tokens per call and can cost more.');
+    ui.providerStatus.textContent = !picks.length ? 'Select at least one model.' : [...new Set(help), cost].join(' ');
+    ui.providerStatus.classList.toggle('unavailable', !picks.length || !!missing.length);
+    const episodes = tasks.length * picks.length * methodOrder.length * Number(ui.repeats.value);
+    const quantity = (n, label) => n + ' ' + label + (Number(n) === 1 ? '' : 's');
+    const short = config?.tasks.some(task => tasks.includes(task.id) && task.min_actions > Number(ui.budget.value));
+    ui.details.textContent = [episodes + ' episodes', quantity(picks.length, 'model') + ' × 6 architectures × ' + quantity(tasks.length, 'task') + ' × ' + quantity(ui.repeats.value, 'repeat'),
+      config?.graph_backend === 'memory' ? 'In-memory graph' : 'Neo4j',
+      short ? 'The budget is below a selected task’s reference length.' : 'Each rejected decision counts toward the budget.'].join(' · ');
+    ui.button.disabled = running || !config || !!missing.length || !tasks.length || !picks.length || picks.length > 3;
+    ui.provider.querySelectorAll('input').forEach(input => { input.disabled = running || (!input.checked && picks.length >= 3); });
     ui.button.querySelector('span').textContent = running ? 'Comparison running…' : 'Run comparison';
     ui.cancel.hidden = !running;
     ui.cancel.disabled = cancelling;
     ui.cancel.textContent = cancelling ? 'Stopping…' : 'Stop comparison';
-    ui.provider.disabled = running || !config?.providers?.length;
     ui.refreshProviders.disabled = running;
     ui.budget.disabled = running;
     ui.repeats.disabled = running;
@@ -82,6 +84,8 @@
   }
   function syncActiveControls(status) {
     if (!status?.running || !config) return;
+    const active = status.providers || [status.provider];
+    ui.provider.querySelectorAll('input').forEach(input => { input.checked = active.includes(input.value); });
     if (Array.isArray(status.task_ids)) {
       const activeTasks = new Set(status.task_ids);
       ui.tasks.querySelectorAll('input').forEach(input => { input.checked = activeTasks.has(input.value); });
@@ -90,11 +94,11 @@
     if (Number.isInteger(status.repeats) && status.repeats > 0) ui.repeats.value = String(status.repeats);
   }
   async function loadConfig() {
-    const previousTasks = selectedTasks(), previousProvider = ui.provider.value, hadConfig = Boolean(config);
+    const previousTasks = selectedTasks(), previousModels = selectedModels().map(m => m.id), hadConfig = Boolean(config);
     config = await request('/api/evaluation/config');
     if (!Array.isArray(config.tasks) || !config.tasks.length) throw new Error('No evaluation tasks are available.');
     const limits = config.limits || {};
-    const tasks = [...config.tasks].sort((a, b) => Number(b.difficulty === 'complex') - Number(a.difficulty === 'complex'));
+    const tasks = [...config.tasks].sort((a, b) => Number(b.difficulty === 'hidden') - Number(a.difficulty === 'hidden'));
     const defaultIndex = 0;
     ui.tasks.replaceChildren();
     tasks.forEach((task, index) => {
@@ -111,19 +115,16 @@
     if (!hadConfig) ui.budget.value = Math.min(config.default_max_steps || 14, Number(ui.budget.max));
     ui.repeats.max = limits.max_repeats || 3;
     ui.provider.replaceChildren();
-    const providers = Array.isArray(config.providers) ? config.providers : [];
-    providers.forEach(provider => ui.provider.add(new Option(safeText(provider.label || provider.id), provider.id)));
-    if (providers.length) {
-      if (running && providers.some(provider => provider.id === activeProvider)) ui.provider.value = activeProvider;
-      else if (providers.some(provider => provider.id === previousProvider)) ui.provider.value = previousProvider;
-      else if (providers.some(provider => provider.id === 'mlx')) ui.provider.value = 'mlx';
-      else { ui.provider.add(new Option('Choose a provider', '')); ui.provider.value = ''; }
-    } else {
-      ui.provider.add(new Option('Provider availability unknown', ''));
+    const chosen = hadConfig ? previousModels : (query.get('models') || '').split(',').slice(0, 3);
+    for (const model of config.providers) {
+      const label = el('label'), input = el('input'), description = el('span');
+      input.type = 'checkbox'; input.value = model.id; input.checked = chosen.includes(model.id);
+      description.append(el('strong', model.name), el('small', model.runtime + ' · ' +
+        (model.ready ? (model.remote ? 'key set' : 'detected') : 'setup needed')));
+      label.append(input, description);
+      ui.provider.append(label);
     }
-    updateProviderStatus();
     if (lastStatus?.running) { syncActiveControls(lastStatus); renderLive(lastStatus); }
-    ui.details.textContent = safeText(`Select up to ${limits.max_tasks || config.max_tasks || config.tasks.length} tasks. Each run uses the same model and decision budget across methods. A rejected decision consumes one opportunity.`);
     updateControls();
   }
   function formatTime(value) {
@@ -142,7 +143,7 @@
     const episodes = Array.isArray(run.episodes) ? run.episodes : [];
     const settings = run.settings || {};
     ui.meta.replaceChildren();
-    [run.provider ? `Provider · ${run.provider}` : 'Provider · not recorded (earlier run)', run.model ? `Model · ${run.model}` : null, `Decision budget · ${run.action_budget ?? 'unavailable'}`, `Recorded episodes · ${episodes.length}`, run.status ? `Run · ${run.status === 'running' ? (run.tracking === 'active' ? 'in progress' : 'unmonitored; may be running elsewhere or interrupted') : String(run.status).replaceAll('_', ' ')}` : null, run.seed != null ? `Seed · ${run.seed}` : null, settings.reflection_limit != null ? `Reflection attempts · ${settings.reflection_limit}` : null, settings.reflection_samples != null ? `Reflection votes · ${settings.reflection_samples}` : null, settings.particle_count != null ? `Particles · ${settings.particle_count}` : null, settings.planning_horizon != null ? `Planning horizon · ${settings.planning_horizon}` : null, run.policy_temperature != null ? `Policy temperature · ${run.policy_temperature}` : run.model_temperature != null ? `Model temperature (legacy) · ${run.model_temperature}` : 'Policy temperature · unavailable', run.sample_temperature != null ? `Reflection/planning temperature · ${run.sample_temperature}` : 'Reflection/planning temperature · unavailable'].filter(Boolean).forEach(text => ui.meta.append(el('span', text)));
+    [run.hf_effort ? 'HF effort · ' + run.hf_effort : null, run.graph_backend ? 'Graph · ' + run.graph_backend : null, run.provider ? `Provider · ${run.provider}` : 'Provider · not recorded (earlier run)', run.model ? `Model · ${run.model}` : null, `Decision budget · ${run.action_budget ?? 'unavailable'}`, `Recorded episodes · ${episodes.length}`, run.status ? `Run · ${run.status === 'running' ? (run.tracking === 'active' ? 'in progress' : 'unmonitored; may be running elsewhere or interrupted') : String(run.status).replaceAll('_', ' ')}` : null, run.seed != null ? `Seed · ${run.seed}` : null, settings.reflection_limit != null ? `Reflection attempts · ${settings.reflection_limit}` : null, settings.reflection_samples != null ? `Reflection votes · ${settings.reflection_samples}` : null, settings.particle_count != null ? `Particles · ${settings.particle_count}` : null, settings.planning_horizon != null ? `Planning horizon · ${settings.planning_horizon}` : null, run.policy_temperature != null ? `Policy temperature · ${run.policy_temperature}` : run.model_temperature != null ? `Model temperature (legacy) · ${run.model_temperature}` : 'Policy temperature · unavailable', run.sample_temperature != null ? `Reflection/planning temperature · ${run.sample_temperature}` : 'Reflection/planning temperature · unavailable'].filter(Boolean).forEach(text => ui.meta.append(el('span', text)));
     if (episodes.some(ep => ep.usage_coverage?.calls_started === 0 && Array.isArray(ep.actions) && ep.actions.length)) {
       ui.meta.append(el('span', 'Earlier record: some actions have no reported model calls; time and usage may reflect cached output or incomplete instrumentation.', 'meta-warning'));
     }
@@ -307,20 +308,24 @@
   async function loadResults() {
     const data = await request('/api/evaluation/results');
     runs = Array.isArray(data.runs) ? data.runs : [];
-    const previous = ui.select.value;
+    const previous = newestRun === null ? query.get('run') : ui.select.value;
     ui.select.replaceChildren();
     if (!runs.length) { ui.select.add(new Option('No runs yet', '')); ui.select.disabled = true; renderRun(null); return; }
     runs.forEach((run, index) => {
       const date = run.created_at ? new Date(run.created_at) : null;
       const label = date && !Number.isNaN(date.valueOf()) ? date.toLocaleString() : `Run ${index + 1}`;
-      ui.select.add(new Option(safeText(`${label} · ${(run.run_id || '').slice(0, 8)}`), run.run_id));
+      ui.select.add(new Option(safeText(`${(run.model || 'Unknown').split('/').pop()} · ${label} · ${(run.run_id || '').slice(0, 8)}`), run.run_id));
     });
     ui.select.disabled = false;
     // A run that just appeared (started here or elsewhere) replaces the selection; otherwise keep the user's pick.
-    const newest = runs[0].run_id, fresh = newest !== newestRun;
+    const newest = runs[0].run_id, fresh = newestRun !== null && newest !== newestRun;
     newestRun = newest;
     ui.select.value = !fresh && runs.some(run => run.run_id === previous) ? previous : newest;
     renderRun(runs.find(run => run.run_id === ui.select.value));
+    if (query.has('run') && location.hash === '#results') {
+      $('results').scrollIntoView();
+      query.delete('run');
+    }
   }
   // Plain-language names for what the agent is waiting on.
   const modelTasks = { entities: 'Picking out objects to look up in memory', memory: 'Writing what it saw into graph memory', propose: 'Choosing the next action', reflect: 'Double-checking the proposed action', predict: 'Simulating possible outcomes (planner)', lesson: 'Writing a lesson from the failed attempt' };
@@ -430,10 +435,6 @@
     running = Boolean(status.running);
     cancelling = running && Boolean(status.cancel_requested);
     activeProvider = status.provider || null;
-    if (running && config?.providers?.some(provider => provider.id === activeProvider)) {
-      ui.provider.value = activeProvider;
-      updateProviderStatus();
-    }
     syncActiveControls(status);
     updateControls();
     renderLive(status);
@@ -443,7 +444,7 @@
     ui.progressLabel.textContent = cancelling ? 'Stopping after the current operation' : running ? 'Running matched episodes' : status.error ? 'Run stopped' : 'Run finished';
     ui.progressCount.textContent = total ? `${completed} / ${total} episodes` : '';
     ui.progressFill.style.width = `${total ? Math.min(100, completed / total * 100) : 0}%`;
-    ui.progressCurrent.textContent = running ? safeText([status.current_task, names[status.current_method] || status.current_method, status.current_trial ? `Attempt ${status.current_trial}` : null, status.current_decision ? `Decision ${status.current_decision}` : null].filter(Boolean).join(' · ') || 'Preparing…') : '';
+    ui.progressCurrent.textContent = running ? safeText([config?.providers.find(p => p.id === activeProvider)?.name, status.current_task, names[status.current_method] || status.current_method, status.current_trial ? `Attempt ${status.current_trial}` : null, status.current_decision ? `Decision ${status.current_decision}` : null].filter(Boolean).join(' · ') || 'Preparing…') : '';
     if (status.error) message(status.error, true);
     else if (status.warning) message(status.warning, true);
   }
@@ -458,7 +459,7 @@
         await loadResults();
       }
       if (wasRunning && !running) {
-        if (!status.error) message('Run finished. Inspect the recorded episodes below.');
+        if (!status.error && !status.warning) message('Run finished. Inspect the recorded episodes below.');
         await loadResults();
       }
     } catch (error) { message(`Could not check progress: ${error.message}`, true); }
@@ -471,15 +472,15 @@
   ui.form.addEventListener('submit', async event => {
     event.preventDefault();
     if (running || !config) return;
-    const provider = selectedProvider();
-    if (!provider?.ready) { message('The selected provider is unavailable. Check its readiness before starting.', true); return; }
+    const models = selectedModels();
+    if (!models.length || models.length > 3 || models.some(m => !m.ready)) { message('The selected provider is unavailable. Check its readiness before starting.', true); return; }
     const ids = selectedTasks(), maxTasks = config.limits?.max_tasks || config.max_tasks || config.tasks.length, budget = Number(ui.budget.value), repeats = Number(ui.repeats.value);
     if (!ids.length || ids.length > maxTasks) { message(`Select between 1 and ${maxTasks} tasks.`, true); return; }
     if (!Number.isInteger(budget) || budget < 1 || budget > Number(ui.budget.max)) { message(`Decision budget must be between 1 and ${ui.budget.max}.`, true); return; }
     if (!Number.isInteger(repeats) || repeats < 1 || repeats > Number(ui.repeats.max)) { message(`Repeats must be between 1 and ${ui.repeats.max}.`, true); return; }
-    running = true; updateControls(); message(provider.id === 'openai' ? 'Starting the comparison using remote, paid model calls.' : 'Starting the comparison using the selected local model; no cloud fallback.');
+    running = true; updateControls(); message(models.some(m => m.remote) ? 'Starting the comparison using remote, paid model calls.' : 'Starting the comparison using the selected local model; no cloud fallback.');
     ui.progress.hidden = false; ui.progressLabel.textContent = 'Starting matched episodes'; ui.progressCount.textContent = ''; ui.progressFill.style.width = '0%';
-    try { await request('/api/evaluation/run', {task_ids: ids, repeats, max_steps: budget, provider: provider.id}); await poll(); }
+    try { await request('/api/evaluation/run', {task_ids: ids, repeats, max_steps: budget, providers: models.map(m => m.id)}); await poll(); }
     catch (error) { running = false; updateControls(); message(error.message, true); }
   });
   ui.cancel.addEventListener('click', async () => {
@@ -488,7 +489,7 @@
     try { await request('/api/evaluation/cancel', {}); message('Stop requested. The current operation must finish before the run stops.'); await poll(); }
     catch (error) { cancelling = false; updateControls(); message(`Could not stop the run: ${error.message}`, true); }
   });
-  ui.provider.addEventListener('change', () => { updateProviderStatus(); updateControls(); });
+  ui.form.addEventListener('input', updateControls);
   ui.refreshProviders.addEventListener('click', async () => {
     try { await loadConfig(); message('Provider status refreshed.'); }
     catch (error) { message(`Could not refresh provider status: ${error.message}`, true); }

@@ -13,15 +13,13 @@ from urllib.parse import parse_qs, urlsplit
 
 from dotenv import load_dotenv
 
+from nesyfs.catalog import PROVIDERS, matched_results
+from nesyfs.demo import TutorialPolicy
 from nesyfs.evaluation import METHODS
+from nesyfs.knowledge_graph import MemoryKnowledgeGraph
 from nesyfs import KitchenDemoEnvironment, NeSyFSAgent, Neo4jKnowledgeGraph, NeSyFSLanguageModel, Settings, TSMCPlanner
 
 TASK = "Put the apple in the fridge"
-# Same style of rules the comparison-lab scenarios give. Without them a small model
-# (and its own reflection votes) treats "put apple in fridge" as matching the goal.
-RULES = (" Commands: take apple; open fridge; put apple in fridge. You must be holding the "
-         "apple and the fridge must be open before you can put the apple in it. Each new "
-         "observation starts with the result of your last action.")
 WEB = Path(__file__).resolve().parent / "web"
 RESULTS = Path(__file__).resolve().parent / "results"
 
@@ -55,6 +53,7 @@ class EvaluationManager:
                            "min_actions": getattr(scenario, "min_actions", None)}
                           for scenario in SCENARIOS],
                 "providers": provider_options(), "default_provider": "mlx",
+                "graph_backend": os.getenv("NESYFS_GRAPH", "neo4j"),
                 "limits": {"max_tasks": len(SCENARIOS), "max_repeats": 3, "max_steps": 20}}
 
     def status(self):
@@ -99,24 +98,26 @@ class EvaluationManager:
             raise UserError("Repeats must be an integer from 1 to 3.")
         if type(steps) is not int or not 1 <= steps <= config["limits"]["max_steps"]:
             raise UserError(f"Maximum steps must be an integer from 1 to {config['limits']['max_steps']}.")
-        provider = payload.get("provider")
-        if provider not in ("openai", "mlx", "mlx_4b"):
-            raise UserError("Choose a supported model provider.")
+        selected = payload.get("providers", [payload.get("provider")])
+        if (not isinstance(selected, list) or not 1 <= len(selected) <= 3
+                or any(item not in PROVIDERS for item in selected) or len(set(selected)) != len(selected)):
+            raise UserError("Choose one to three distinct catalog models.")
         providers = config.get("providers", [])
-        if providers and not any(p["id"] == provider and p["ready"] for p in providers):
-            raise UserError("The selected provider is not configured or available. Check the provider status.")
+        ready = {p["id"] for p in providers if p["ready"]}
+        if providers and not ready.issuperset(selected):
+            raise UserError("Check the configuration of each selected model.")
         try:
-            settings = Settings.from_env(provider=provider)
+            jobs = [(provider, Settings.from_env(provider=provider)) for provider in selected]
         except (ValueError, TypeError):
             raise UserError("Set the required credentials and valid numeric settings first.") from None
+        per_model = len(ids) * repeats * len(METHODS)
         with self.lock:
             if self.state["running"]:
                 raise UserError("An evaluation is already running.")
             self.cancel_event.clear()
-            path = self.results / f"{uuid.uuid4()}.json"
-            self.active_path = path
-            self.state = {"running": True, "completed": 0, "total": len(ids) * repeats * len(METHODS),
-                          "current_task": None, "current_method": None, "provider": provider, "error": None,
+            self.state = {"running": True, "completed": 0, "total": per_model * len(jobs),
+                          "current_task": None, "current_method": None, "provider": selected[0],
+                          "providers": selected, "error": None,
                           "task_ids": list(ids), "action_budget": steps, "repeats": repeats,
                           "current_decision": 0, "current_trial": 0, "current_stage": None,
                           "current_episode_id": None, "current_events": [], "current_actions": [], "current_budget": None,
@@ -133,7 +134,7 @@ class EvaluationManager:
                                           current_budget=None)
                 def on_episode(run):
                     with self.lock:
-                        self.state["completed"] = len(run["episodes"])
+                        self.state["completed"] = index * per_model + len(run["episodes"])
                 def on_progress(snapshot):
                     with self.lock:
                         events = snapshot.get("trace", [])
@@ -147,19 +148,29 @@ class EvaluationManager:
                                           current_actions=[{k: a.get(k) for k in ("action", "observation", "invalid", "planning_used", "trial", "decision")}
                                                            for a in snapshot.get("actions", [])],
                                           current_budget=snapshot.get("trial_budgets"))
-                result = run_comparison(settings=settings, task_ids=ids,
-                               methods=list(METHODS),
-                               action_budget=steps, output_path=path, seed=42,
-                               repeats=repeats, on_start=on_start, on_episode=on_episode,
-                               on_progress=on_progress, cancel_event=self.cancel_event)
-                if result.get("status") == "error":
+                for index, (provider, settings) in enumerate(jobs):
+                    path = self.results / f"{uuid.uuid4()}.json"
                     with self.lock:
-                        self.state["error"] = result.get("error") or "Evaluation stopped; see saved partial results."
-                elif result.get("status") in ("cancelled", "completed_with_errors"):
+                        if self.cancel_event.is_set():
+                            self.state["warning"] = "Comparison stopped before the next model."
+                            break
+                        self.active_path = path
+                        self.state.update(provider=provider, current_events=[], current_actions=[],
+                                          current_task=None, current_method=None)
+                    result = run_comparison(
+                        settings=settings, task_ids=ids, methods=list(METHODS),
+                        action_budget=steps, output_path=path, seed=42,
+                        repeats=repeats, on_start=on_start, on_episode=on_episode,
+                        on_progress=on_progress, cancel_event=self.cancel_event)
                     with self.lock:
-                        self.state["warning"] = ("Evaluation cancelled; remaining episodes were not run."
-                                                 if result["status"] == "cancelled" else
-                                                 "Evaluation completed with episode errors; inspect the results.")
+                        if result.get("status") == "error":
+                            self.state["error"] = result.get("error") or "Evaluation stopped. Check saved results."
+                            break
+                        if result.get("status") == "cancelled":
+                            self.state["warning"] = "Evaluation cancelled. Remaining episodes were skipped."
+                            break
+                        if result.get("status") == "completed_with_errors":
+                            self.state["warning"] = "Some episodes failed. Inspect the recorded errors."
             except Exception as exc:
                 logging.error("Evaluation failed: %s", type(exc).__name__)
                 with self.lock:
@@ -184,8 +195,9 @@ class Showcase:
     def status(self):
         from nesyfs.config import provider_options
         providers = provider_options()
-        ready = bool(os.getenv("NEO4J_PASSWORD"))
-        return {"ready": ready, "providers": providers,
+        backend = os.getenv("NESYFS_GRAPH", "neo4j")
+        ready = backend == "memory" or bool(os.getenv("NEO4J_PASSWORD"))
+        return {"ready": ready, "providers": providers, "graph_backend": backend,
                 "default_provider": next((p["id"] for p in providers if p["id"] != "openai" and p["ready"]), "openai"),
                 "settings": {name: os.getenv(f"NESYFS_{name.upper()}") for name in
                              ("reflection_limit", "reflection_samples", "particle_count", "planning_horizon")},
@@ -194,27 +206,38 @@ class Showcase:
     def start(self, task, provider="openai"):
         if task != TASK:
             raise UserError("This showcase supports the apple and fridge task.")
-        if provider not in ("openai", "mlx", "mlx_4b"):
+        if provider != "demo" and provider not in PROVIDERS:
             raise UserError("Choose a supported model provider.")
         if not self.lock.acquire(blocking=False):
             raise UserError("An agent step is already running.")
         try:
-            try:
-                settings = Settings.from_env(provider=provider)
-            except (ValueError, TypeError):
-                raise UserError("Set the required credentials in .env for this provider.") from None
-            graph = Neo4jKnowledgeGraph(settings.neo4j_uri, settings.neo4j_username,
-                                         settings.neo4j_password, settings.retrieval_limit)
-            try:
-                graph.verify_connection()
-                graph.setup()
-                llm = NeSyFSLanguageModel(settings.model, settings.openai_api_key, provider=provider,
-                                          sample_temperature=getattr(settings, "sample_temperature", 0.0))
-                planner = TSMCPlanner(llm, settings.particle_count, settings.planning_horizon)
-                agent = NeSyFSAgent(llm, graph, planner, settings.reflection_limit, settings.reflection_samples)
-            except Exception:
-                graph.close()
-                raise
+            if provider == "demo":
+                graph = MemoryKnowledgeGraph()
+                llm = TutorialPolicy()
+                agent = NeSyFSAgent(llm, graph, TSMCPlanner(llm, 1, 2), 1, 1)
+                model = "Scripted demo"
+            else:
+                try:
+                    settings = Settings.from_env(provider=provider)
+                except (ValueError, TypeError):
+                    raise UserError("Check the selected provider and graph configuration in .env.") from None
+                model = settings.model
+                graph = (MemoryKnowledgeGraph(settings.retrieval_limit)
+                         if getattr(settings, "graph_backend", "neo4j") == "memory" else
+                         Neo4jKnowledgeGraph(settings.neo4j_uri, settings.neo4j_username,
+                                             settings.neo4j_password, settings.retrieval_limit))
+                try:
+                    graph.verify_connection()
+                    graph.setup()
+                    llm = NeSyFSLanguageModel(model, getattr(settings, "api_key", settings.openai_api_key),
+                                              provider=provider,
+                                              policy_temperature=getattr(settings, "policy_temperature", 0.0),
+                                              sample_temperature=getattr(settings, "sample_temperature", 0.0))
+                    planner = TSMCPlanner(llm, settings.particle_count, settings.planning_horizon)
+                    agent = NeSyFSAgent(llm, graph, planner, settings.reflection_limit, settings.reflection_samples)
+                except Exception:
+                    graph.close()
+                    raise
             if self.graph:
                 self.graph.close()
             env = KitchenDemoEnvironment()
@@ -222,7 +245,7 @@ class Showcase:
             self.session = {"id": str(uuid.uuid4()), "env": env, "agent": agent, "llm": llm,
                             "previous_action": None, "events": []}
             return {"session_id": self.session["id"], "observation": env.observe(),
-                    "state": self.kitchen(env), "model": settings.model, "provider": provider}
+                    "state": self.kitchen(env), "model": model, "provider": provider}
         finally:
             self.lock.release()
 
@@ -268,11 +291,8 @@ class Showcase:
                     return observation
             # The agent must see what its last action did, not only the static state;
             # with greedy decoding an unchanged input repeats the same (wrong) action forever.
-            observation = env.observe()
-            if session["previous_action"] and session.get("last_outcome"):
-                observation = (f"Result of your last action '{session['previous_action']}': "
-                               f"{session['last_outcome']}\nCurrent state: {observation}")
-            result = session["agent"].step(session_id, TASK + RULES, observation, RecordingEnvironment(),
+            observation = env.decision_context(session["previous_action"], session.get("last_outcome"))
+            result = session["agent"].step(session_id, TASK + env.rules, observation, RecordingEnvironment(),
                                            previous_action=session["previous_action"], trace=trace)
             return {"action": result.action, "observation": result.observation, "state": self.kitchen(env),
                     "completed": env.is_complete, "events": list(session["events"])}
@@ -317,6 +337,9 @@ def make_handler(showcase):
             url = urlsplit(self.path)
             if url.path == "/api/status":
                 self.send_json(200, showcase.status())
+            elif url.path == "/api/catalog":
+                runs = showcase.evaluation.history()["runs"]
+                self.send_json(200, {"groups": matched_results(runs, METHODS), "run_count": len(runs)})
             elif url.path == "/api/evaluation/config":
                 self.send_json(200, showcase.evaluation.config())
             elif url.path == "/api/evaluation/status":
@@ -328,7 +351,7 @@ def make_handler(showcase):
                     self.send_json(200, showcase.snapshot(parse_qs(url.query).get("session_id", [""])[0]))
                 except UserError as exc:
                     self.send_json(400, {"error": str(exc)})
-            elif url.path in ("/", "/index.html", "/style.css", "/studio.css", "/app.js", "/evaluation.html", "/evaluation.css", "/evaluation.js"):
+            elif url.path in ("/", "/index.html", "/style.css", "/studio.css", "/app.js", "/catalog.html", "/catalog.css", "/catalog.js", "/evaluation.html", "/evaluation.css", "/evaluation.js"):
                 name = "index.html" if url.path == "/" else url.path[1:]
                 data = (WEB / name).read_bytes()
                 self.send_response(200)
@@ -387,6 +410,7 @@ def main():
     parser.add_argument("--port", type=int, default=18765)
     args = parser.parse_args()
     load_dotenv(Path(__file__).with_name(".env"))
+    os.environ.setdefault("NESYFS_GRAPH", "neo4j" if os.getenv("NEO4J_PASSWORD") else "memory")
     for name, value in {"NESYFS_MODEL": "gpt-6-luna", "NESYFS_REFLECTION_LIMIT": "1",
                         "NESYFS_REFLECTION_SAMPLES": "1", "NESYFS_PARTICLE_COUNT": "1",
                         "NESYFS_PLANNING_HORIZON": "1"}.items():

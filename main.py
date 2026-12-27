@@ -3,16 +3,19 @@ import argparse
 from nesyfs import (
     CallableEnvironment,
     KitchenDemoEnvironment,
+    MemoryKnowledgeGraph,
     NeSyFSAgent,
     Neo4jKnowledgeGraph,
     NeSyFSLanguageModel,
     Settings,
     TSMCPlanner,
 )
+from nesyfs.catalog import PROVIDERS
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run a NeSyFS episode")
+    parser.add_argument("--provider", choices=PROVIDERS, default="openai")
     parser.add_argument("--session-id", required=True, help="Isolates this episode's graph facts")
     parser.add_argument("--task", required=True)
     parser.add_argument("--environment", choices=("manual", "kitchen-demo"), default="manual")
@@ -29,19 +32,20 @@ def main() -> None:
         parser.error("--observation is required for --environment manual")
 
     try:
-        settings = Settings.from_env()
+        settings = Settings.from_env(provider=args.provider)
     except ValueError as exc:
         parser.error(str(exc))
-    graph = Neo4jKnowledgeGraph(
-        settings.neo4j_uri,
-        settings.neo4j_username,
-        settings.neo4j_password,
-        settings.retrieval_limit,
-    )
+    if settings.graph_backend == "memory":
+        graph = MemoryKnowledgeGraph(settings.retrieval_limit)
+    else:
+        graph = Neo4jKnowledgeGraph(settings.neo4j_uri, settings.neo4j_username,
+                                    settings.neo4j_password, settings.retrieval_limit)
     try:
         graph.verify_connection()
         graph.setup()
-        llm = NeSyFSLanguageModel(settings.model, settings.openai_api_key)
+        llm = NeSyFSLanguageModel(settings.model, settings.api_key, provider=settings.provider,
+                                  policy_temperature=settings.policy_temperature,
+                                  sample_temperature=settings.sample_temperature)
         planner = TSMCPlanner(
             llm, settings.particle_count, settings.planning_horizon
         )
@@ -53,9 +57,11 @@ def main() -> None:
             settings.reflection_samples,
         )
 
+        task = args.task
         if args.environment == "kitchen-demo":
             environment = KitchenDemoEnvironment()
-            observation = environment.observe()
+            task += environment.rules
+            observation = environment.decision_context()
         else:
             def execute(action: str) -> str:
                 print(f"\nProposed action: {action}")
@@ -68,7 +74,7 @@ def main() -> None:
         for step_number in range(1, args.max_steps + 1):
             result = agent.step(
                 args.session_id,
-                args.task,
+                task,
                 observation,
                 environment,
                 previous_action=previous_action,
@@ -79,13 +85,13 @@ def main() -> None:
                 f"reflection attempts: {result.reflection_attempts}\n"
                 f"  Observation: {result.observation}"
             )
-            observation = result.observation
             previous_action = result.action
             if getattr(environment, "is_complete", False):
                 print("Task complete.")
                 break
             if args.environment == "manual":
                 break
+            observation = environment.decision_context(previous_action, result.observation)
         else:
             print(f"Stopped after {args.max_steps} steps without environment completion.")
     finally:

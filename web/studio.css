@@ -53,19 +53,9 @@ h3 { font-size: 14px; font-weight: 650; margin: 18px 0 8px; }
 .chip { border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; font-size: 13px; font-weight: 600; padding: 6px 16px; min-height: 44px; transition: background .15s, color .15s, border-color .15s; }
 .chip:hover:not(:disabled) { background: var(--ink); color: var(--inverse); border-color: var(--ink); }
 .chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-.quiet { color: var(--muted); text-decoration: none; padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 550; white-space: nowrap; }
-.quiet:hover { background: var(--soft); color: var(--ink); }
 
-/* Topbar: a frosted pill */
-.topbar { position: sticky; top: 12px; z-index: 5; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; margin: 12px clamp(12px, 3vw, 32px) 0; min-height: 64px; padding: 8px 18px 8px 10px; background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--line); border-radius: 999px; -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-size: 19px; font-weight: 750; letter-spacing: -0.04em; }
-.brand em { font-style: normal; font-weight: 500; color: var(--muted); }
 .mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 18px; }
-.models { justify-self: center; display: flex; gap: 2px; padding: 4px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
-.model { display: flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--muted); border-radius: 999px; min-height: 36px; padding: 4px 14px; font-size: 13px; font-weight: 650; white-space: nowrap; }
-.model::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
-.model.ready::before { background: var(--ok); }
-.model[aria-checked="true"] { background: var(--ink); color: var(--inverse); }
 #connection { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 #connection::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
 #connection.online::before { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
@@ -214,9 +204,6 @@ main { max-width: 1320px; margin: 0 auto; padding: 24px clamp(16px, 3vw, 32px) 4
   .notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
-  .topbar { grid-template-columns: auto auto; border-radius: var(--radius-md); padding: 10px; }
-  .topbar .models { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; }
-  .topbar .quiet { display: none; }
   #connection { justify-self: end; }
   .hero, .grid, .notes { grid-template-columns: minmax(0, 1fr); }
   .hero-main { padding: 22px; }
@@ -230,4 +217,46 @@ main { max-width: 1320px; margin: 0 auto; padding: 24px clamp(16px, 3vw, 32px) 4
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+/* Shared navigation and page introductions */
+[hidden] { display: none !important; }
+html { scroll-padding-top: 16px; }
+body { --radius: 22px; --radius-md: 16px; }
+.site-head, .intro { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.site-head { max-width: 1320px; margin: auto; padding: 20px clamp(16px, 3vw, 32px) 0; }
+.site-head nav { display: flex; border: 1px solid var(--line); padding: 4px; border-radius: 999px; background: var(--panel); }
+.site-head nav a { flex: auto; text-align: center; border-radius: 999px; padding: 10px 18px; font-size: 14px; color: var(--ink); text-decoration: none; font-weight: 600; }
+.site-head nav a:hover { background: var(--soft); }
+.site-head nav a[aria-current] { background: var(--ink); color: var(--inverse); }
+.intro { padding: 14px 4px 12px; }
+.eyebrow, .hero-kicker { color: var(--muted); font: 650 12px/1.5 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.hero-kicker { color: var(--contrast-muted); }
+.intro h1 { font-size: clamp(30px, 3.4vw, 46px); line-height: 1.1; letter-spacing: -.045em; margin: 6px 0 12px; }
+.intro p { color: var(--muted); max-width: 735px; font-size: 16px; }
+a.chip { display: inline-flex; align-items: center; text-decoration: none; color: inherit; white-space: nowrap; }
+.text-link { font-weight: 650; font-size: 14px; color: inherit; text-decoration: none; }
+.text-link:hover { text-decoration: underline; }
+@media (max-width: 700px) {
+  .site-head, .intro { flex-direction: column; align-items: start; gap: 12px; }
+  .site-head nav { width: 100%; }
+  .site-head nav a { font-size: clamp(11px, 3.2vw, 14px); padding: 10px 3px; }
+  .intro { padding: 0 0 6px; }
+  .panel { padding: 16px; }
+}
+.model-picker { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 5px 14px; }
+.model-picker label { grid-column: 1/-1; font-size: 13px; color: var(--contrast-muted); }
+.model-picker select { width: 100%; font: 600 14px var(--font); padding: 10px; border-radius: 12px; border: 1px solid var(--contrast-line); background: var(--contrast-soft); color: var(--contrast-ink); min-height: 44px; }
+#connection { color: var(--contrast-muted); }
+.lessons { display: grid; gap: 8px; margin: 0 0 16px; padding: 0; list-style: none; counter-reset: point; }
+.lessons li { padding: 14px; border-radius: 14px; background: var(--panel-2); counter-increment: point; }
+.lessons li.current { background: var(--accent-soft); }
+.lessons li b::before { content: "0" counter(point) "  /  "; font: 600 12px var(--mono); color: var(--muted); }
+.lessons p { color: var(--muted); margin-top: 4px; font-size: 13px; }
+#engine-model { overflow-wrap: anywhere; }
+@media(max-width: 760px) {
+  .model-picker { grid-template-columns: minmax(0,1fr); }
+  #connection { justify-self: start; }
+  .scene svg { max-height: 210px; min-height: 120px; }
+  .hero-main { gap: 14px; }
 }

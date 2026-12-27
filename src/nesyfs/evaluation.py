@@ -18,8 +18,9 @@ from uuid import uuid4
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.context import register_configure_hook
 
+from nesyfs.catalog import HF_CARDS
 from nesyfs.eval_env import SCENARIOS, EvaluationKitchen
-from nesyfs.knowledge_graph import Neo4jKnowledgeGraph
+from nesyfs.knowledge_graph import MemoryKnowledgeGraph, Neo4jKnowledgeGraph
 from nesyfs.llm import NeSyFSLanguageModel
 from nesyfs.planner import TSMCPlanner
 from nesyfs.service import NeSyFSAgent
@@ -356,7 +357,8 @@ def run_comparison(settings, task_ids, methods, action_budget, output_path, seed
     source_root = Path(__file__).parent
     source_files = ("evaluation.py", "eval_env.py", "service.py", "llm.py", "planner.py", "knowledge_graph.py")
     source_digests = {name: sha256((source_root / name).read_bytes()).hexdigest() for name in source_files}
-    run = {"schema_version": 1, "run_id": str(uuid4()),
+    backend = getattr(settings, "graph_backend", "neo4j")
+    run = {"graph_backend": backend, "schema_version": 1, "run_id": str(uuid4()),
            "created_at": datetime.now(timezone.utc).isoformat(), "status": "running",
            "model": settings.model, "provider": getattr(settings, "provider", "openai"),
            "action_budget": action_budget, "seed": seed, "repeats": repeats,
@@ -367,22 +369,25 @@ def run_comparison(settings, task_ids, methods, action_budget, output_path, seed
            "reflexion_trials": REFLEXION_TRIALS, "python_version": sys.version.split()[0],
            "source_sha256": source_digests,
            "settings": {key: getattr(settings, key) for key in
-                        ("reflection_limit", "reflection_samples", "particle_count", "planning_horizon")},
+                        ("reflection_limit", "reflection_samples", "particle_count", "planning_horizon", "retrieval_limit")},
            "task_ids": list(task_ids), "methods": list(methods), "episodes": [], "error": None}
-    if getattr(settings, "provider", "openai") in ("mlx", "mlx_4b"):
+    if run["provider"] in HF_CARDS:
+        run["hf_effort"] = HF_CARDS[run["provider"]].effort
+    if run["provider"] in ("mlx", "mlx_4b"):
         run["local_model_provenance"] = _local_model_provenance(settings.model)
     _write(run, output_path)
     graph = None
     try:
         provider = getattr(settings, "provider", "openai")
-        api_key = settings.openai_api_key if provider == "openai" else ""
+        api_key = getattr(settings, "api_key", settings.openai_api_key if provider == "openai" else "")
         llm = NeSyFSLanguageModel(settings.model, api_key, provider=provider,
                                   sample_temperature=getattr(settings, "sample_temperature", 0.0),
                                   policy_temperature=getattr(settings, "policy_temperature", 0.0),
                                   cache_enabled=False)
         if any(m in ("graph_reflection", "adaptive") for m in methods):
-            graph = Neo4jKnowledgeGraph(settings.neo4j_uri, settings.neo4j_username,
-                                         settings.neo4j_password, settings.retrieval_limit)
+            graph = (MemoryKnowledgeGraph(settings.retrieval_limit) if backend == "memory" else
+                     Neo4jKnowledgeGraph(settings.neo4j_uri, settings.neo4j_username,
+                                         settings.neo4j_password, settings.retrieval_limit))
             graph.verify_connection()
             graph.setup()
         order = list(task_ids)
@@ -419,9 +424,14 @@ def run_comparison(settings, task_ids, methods, action_budget, output_path, seed
                         run["status"] = "cancelled"
                         run["error"] = "Cancelled; remaining episodes were not run."
                         return run
-                    fatal = episode["error"] in {"AuthenticationError", "PermissionDeniedError",
-                                                  "RateLimitError", "APIConnectionError", "APITimeoutError",
-                                                  "ServiceUnavailable", "AuthError"}
+                    # LangChain wraps some OpenAI-compatible provider exceptions.
+                    failure = (episode["error"] or "").removeprefix("OpenAI")
+                    fatal = failure in {
+                        "AuthenticationError", "PermissionDeniedError", "RateLimitError", "APIConnectionError",
+                        "APITimeoutError", "ServiceUnavailable", "AuthError", "NotFoundError", "BadRequestError",
+                        "InvalidRequestError", "ModelNotFoundError", "ConnectionError", "TimeoutError",
+                        "APIError", "APIStatusError", "InternalServerError",
+                    }
                     if episode["status"] == "error" and (stop_on_error or fatal):
                         run["status"] = "error"
                         run["error"] = ("Evaluation stopped after a service or configuration error; "
