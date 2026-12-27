@@ -88,3 +88,38 @@ class Neo4jKnowledgeGraph:
             session_id=session_id,
             facts=facts,
         ).consume()
+
+
+class MemoryKnowledgeGraph:
+    """Process-local graph with the same session, triple and entity semantics as Neo4j."""
+
+    def __init__(self, retrieval_limit=100):
+        self._limit = retrieval_limit
+        self._sessions = {}
+
+    def setup(self):
+        pass
+
+    def verify_connection(self):
+        pass
+
+    def close(self):
+        self._sessions.clear()
+
+    def retrieve(self, session_id, entity_names):
+        names = set(entity_names)
+        facts = self._sessions.get(session_id, {})
+        return [fact.model_copy() for fact in reversed(facts.values())
+                if fact.subject in names or fact.object in names][:self._limit]
+
+    def upsert(self, session_id, delta, observation):
+        facts = self._sessions.setdefault(session_id, {})
+        stale = set(delta.superseded_fact_ids)
+        for key, fact in list(facts.items()):
+            if fact.id in stale:
+                del facts[key]
+        for item in delta.facts:
+            key = (item.subject, item.predicate, item.object)
+            previous = facts.pop(key, None)
+            facts[key] = Fact(id=previous.id if previous else str(uuid4()), **item.model_dump(),
+                              observed_at=datetime.now(timezone.utc).isoformat(), evidence=observation[:500])

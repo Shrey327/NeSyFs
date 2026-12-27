@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Model catalog · NeSyFS</title>
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/catalog.css">
+  <script defer src="/catalog.js"></script>
+</head>
+<body>
+  <a class="skip" href="#catalog">Skip to models</a>
+  <header class="site-head">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true">N</span>NeSyFS</a>
+    <nav aria-label="Main">
+      <a href="/">Studio</a>
+      <a href="/catalog.html" aria-current="page">Model catalog</a>
+      <a href="/evaluation.html">Comparison lab</a>
+    </nav>
+  </header>
+  <main id="catalog">
+    <section class="intro">
+      <div>
+        <span class="eyebrow">Model catalog</span>
+        <h1>Compare models and agent architectures</h1>
+        <p>Choose up to three models for the same kitchen tasks. Compare success rates, elapsed time and token use across six agent architectures.</p>
+      </div>
+      <a class="chip" href="#results">View saved comparisons ↓</a>
+    </section>
+    <section class="panel" aria-label="Model specifications">
+      <div class="toolbar">
+        <div class="filters">
+          <input type="search" id="search" placeholder="Search models" aria-label="Search models">
+          <select id="runtime" aria-label="Filter by runtime"><option value="">All runtimes</option><option>Hugging Face</option><option>MLX · 4-bit</option><option>OpenAI</option></select>
+          <select id="architecture" aria-label="Filter by architecture"><option value="">All architectures</option><option>Dense</option><option value="MoE">Mixture of experts</option><option>Undisclosed</option></select>
+          <label><input type="checkbox" id="focus"> Selected only</label>
+        </div>
+        <button type="button" class="primary" id="configure" disabled>Set up comparison →</button>
+      </div>
+      <div class="scroll" tabindex="0" role="region" aria-label="Model comparison">
+        <table class="models-table">
+          <thead><tr><th scope="col">Model</th><th scope="col">Architecture</th><th scope="col">Attention</th><th scope="col">Backbone</th><th scope="col">Active / token</th><th scope="col">Context</th><th scope="col">Setup</th><th scope="col">Try</th></tr></thead>
+          <tbody id="models-body"></tbody>
+        </table>
+      </div>
+      <p class="hint" role="status" id="selection">Loading models…</p>
+      <details class="guide"><summary>How to read these specs and connect Hugging Face</summary>
+        <p>Dense models use the same network for each token. A mixture of experts (MoE) routes each token through a subset of experts, so its active parameter count is smaller than its total. GQA means grouped-query attention. Qwen3 Next combines gated attention with Gated DeltaNet.</p>
+        <p>Backbone size excludes separately listed modules. Active counts refer to decoding. Qwen4 adds 20B n-gram embeddings and 2B for multi-token prediction. DeepSeek V4.1 Flash adds 196B of Engram memory and activates 8B during prefill. CSA and HCA are compressed sparse and heavily compressed attention. CSA2 is the second generation of compressed sparse attention.</p>
+        <p>Context is the native model-card limit in tokens. Actual server limits may be lower. A dash means the value is unavailable or inapplicable. Model names link to the source cards when available.</p>
+        <p>Set <code>HF_TOKEN</code> in your local <code>.env</code> with permission to call Inference Providers, then restart the showcase. A configured key does not guarantee access. Remote calls may incur charges. <a href="https://huggingface.co/docs/inference-providers/en/tasks/chat-completion" target="_blank" rel="noopener">Hugging Face guide ↗</a></p>
+      </details>
+    </section>
+    <section class="panel" id="results">
+      <div class="toolbar">
+        <div><span class="eyebrow">Saved runs</span><h2>Results by agent architecture</h2></div>
+        <div class="filters">
+          <select id="group" aria-label="Experiment settings" disabled></select>
+          <select id="metric" aria-label="Result metric">
+            <option value="wins">Success rate</option>
+            <option value="decision_count">Decisions</option>
+            <option value="invalid_actions">Invalid actions</option>
+            <option value="planner_uses">Planner uses</option>
+            <option value="elapsed_seconds">Elapsed time</option>
+            <option value="tokens">Tokens</option>
+          </select>
+        </div>
+      </div>
+      <p id="conditions" class="hint" role="status"></p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Agent comparison"><table id="matrix"></table></div>
+      <p class="hint">Each column links to the latest finished run for that model with matching tasks, budgets, settings and recorded code. Counts exclude errors. Other metrics are averages per evaluable episode. A dash means missing data.</p>
+      <a class="text-link" href="/evaluation.html#results">Inspect all runs, including partial and older records →</a>
+    </section>
+  </main>
+</body>
+</html>

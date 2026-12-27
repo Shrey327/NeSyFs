@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 import uuid
 
+from nesyfs.catalog import PROVIDERS
 from nesyfs.config import Settings
 from nesyfs.eval_env import SCENARIOS
 from nesyfs.evaluation import METHODS, run_comparison
@@ -23,7 +24,7 @@ HIDDEN_TASKS = [s.id for s in SCENARIOS if s.hidden]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--provider", default="mlx_4b", choices=["openai", "mlx", "mlx_4b"])
+    parser.add_argument("--provider", default="mlx_4b", choices=PROVIDERS)
     parser.add_argument("--tasks", nargs="+", default=HIDDEN_TASKS, choices=[s.id for s in SCENARIOS])
     parser.add_argument("--methods", nargs="+", default=list(METHODS), choices=list(METHODS))
     parser.add_argument("--repeats", type=int, default=3)

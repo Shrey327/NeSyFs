@@ -19,7 +19,8 @@
   }
 
   const ui = { start: $('start'), step: $('step'), auto: $('auto'), notice: $('notice') };
-  let provider = null, providers = [], neo4jReady = false;
+  let provider = null, providers = [], graphReady = false, backend = '';
+  const demo = {id: 'demo', label: 'Scripted demo · 3 steps', ready: true};
   let sessionId = null, running = false, autoRun = false, completed = false;
   let history = [], events = [], belief = new Map(), openCalls = new Set(), pollTimer = null;
 
@@ -36,42 +37,51 @@
   function notice(text, kind = '') { ui.notice.textContent = text || ''; ui.notice.className = `notice ${kind}`; }
 
   function controls() {
-    ui.start.disabled = running || !neo4jReady || !provider;
-    ui.step.disabled = running || !sessionId || completed;
+    ui.start.disabled = running || autoRun || !provider || (provider !== 'demo' && (!graphReady || !providers.find(p => p.id === provider)?.ready));
+    ui.start.textContent = provider === 'demo' ? (sessionId ? 'Restart demo' : 'Start demo') : 'Start episode';
+    ui.step.disabled = running || autoRun || !sessionId || completed;
     ui.auto.disabled = !sessionId || completed || (running && !autoRun);
     ui.auto.textContent = autoRun ? 'Stop auto-run' : 'Auto-run';
     ui.auto.classList.toggle('active', autoRun);
     ui.step.textContent = running ? 'Thinking…' : 'Run one step';
-    document.querySelectorAll('.model').forEach(b => { b.disabled = running; });
+    $('models').disabled = !provider || running || autoRun;
   }
 
   // ---------- Models ----------
-  function shortLabel(p) { return p.id === 'openai' ? `OpenAI · ${p.model}` : p.label.replace('Local MLX · ', '').replace(' 4-bit', ''); }
-  function renderModels() {
-    const box = $('models');
-    box.replaceChildren(...providers.map(p => h('button', {
-      type: 'button', role: 'radio', class: `model${p.ready ? ' ready' : ''}`, 'aria-checked': String(p.id === provider),
-      title: p.detail, onclick: async () => {
-        if (!p.ready) { notice(`Checking ${shortLabel(p)}…`); await checkStatus(); const now = providers.find(x => x.id === p.id); if (!now || !now.ready) { notice(p.detail, 'error'); return; } }
-        provider = p.id; renderModels(); notice(sessionId ? 'Model changes apply to the next episode.' : `${shortLabel(p)} selected.`);
-      }
-    }, shortLabel(p))));
-    controls();
+  function selectModel() {
+    provider = $('models').value;
+    const choice = providers.find(p => p.id === provider);
+    sessionId = null; completed = false; history = []; belief = new Map(); openCalls.clear();
+    $('step-count').textContent = '0';
+    $('engine-model').textContent = choice.name || choice.label;
+    $('lesson').hidden = provider !== 'demo';
+    document.querySelector('.engine').hidden = provider === 'demo';
+    $('instruction').textContent = provider === 'demo'
+      ? 'Watch what happens when the agent tries to put the apple away before opening the door.'
+      : 'Inspect each model call, the facts the agent keeps and the checks it makes before acting.';
+    $('connection').textContent = provider === 'demo' ? 'No API calls' : backend === 'memory' ? 'In-memory graph' : 'Neo4j';
+    $('connection').className = choice.ready ? 'online' : '';
+    renderKitchen({apple: 'table', fridge_open: false}, 'The apple is on the table. The fridge is closed.');
+    render([], false); renderHistory(); controls();
+    if (provider === 'demo') notice('Scripted responses run through the agent and simulator. No credentials required.');
+    else if (!graphReady) notice('Set NEO4J_PASSWORD or choose NESYFS_GRAPH=memory in .env.', 'error');
+    else if (!choice.ready) notice(choice.id === 'openai' ? 'Set OPENAI_API_KEY in .env and restart.' : choice.detail, 'error');
+    else notice(choice.remote ? 'Each step can make multiple paid API calls. ' + (choice.effort === 'low' ? choice.note : '') : choice.detail);
   }
+  $('models').onchange = selectModel;
   async function checkStatus() {
-    const conn = $('connection');
     try {
       const status = await request('/api/status');
-      providers = status.providers || [];
-      neo4jReady = status.ready;
-      if (!provider || !providers.some(p => p.id === provider && p.ready)) provider = (providers.find(p => p.id === status.default_provider && p.ready) || providers.find(p => p.ready) || {}).id || null;
-      renderModels();
-      conn.className = status.ready ? 'online' : 'offline';
-      conn.textContent = status.ready ? 'Graph ready' : 'Setup needed';
-      if (!status.ready) notice(status.error, 'error');
-      else if (!provider) notice('No model is ready. Start a local MLX server or set OPENAI_API_KEY.', 'error');
+      providers = [demo, ...status.providers];
+      graphReady = status.ready;
+      backend = status.graph_backend;
+      const requested = new URLSearchParams(location.search).get('provider');
+      $('models').replaceChildren(...providers.map(p =>
+        new Option((p.id === 'openai' ? 'OpenAI · ' + p.name : p.label) + (p.ready ? '' : ' · setup needed'), p.id)));
+      if (providers.some(p => p.id === requested)) $('models').value = requested;
+      selectModel();
     } catch (err) {
-      conn.className = 'offline'; conn.textContent = 'Server offline'; notice(err.message, 'error');
+      $('connection').textContent = 'Server offline'; notice(err.message, 'error');
     }
   }
 
@@ -148,7 +158,7 @@
     const planStart = list.find(e => e.stage === 'planning');
     if (planStart) {
       const rollouts = (plan && plan.data.rollouts) || [];
-      const sims = list.filter(e => e.stage === 'llm' && e.data.kind === 'predict').length;
+      const sims = provider === 'demo' ? rollouts[0]?.actions.length : list.filter(e => e.stage === 'llm' && e.data.kind === 'predict').length;
       out.push(h('div', {class: 'attempt'},
         h('div', {class: 'attempt-top'}, h('span', {}, 'Planner fallback'), h('span', {}, `${sims} simulated transitions`)),
         h('p', {class: 'attempt-why'}, 'Reflection kept rejecting, so particles rolled out possible futures and one surviving plan was sampled.'),
@@ -213,10 +223,10 @@
     const fresh = calls.filter(c => !c.memo);
     const sum = k => fresh.reduce((t, c) => t + (c[k] || 0), 0);
     const prompt = sum('prompt_tokens'), cached = sum('cached_tokens'), gen = sum('completion_tokens'), ms = sum('ms');
-    const hasTokens = fresh.some(c => c.prompt_tokens != null);
+    const hasTokens = fresh.length && fresh.every(c => c.prompt_tokens != null && c.completion_tokens != null);
     const tiles = [
       ['Model calls', calls.length], ['Reused (memo)', calls.length - fresh.length, calls.length > fresh.length],
-      ['GPU time', ms ? `${(ms / 1000).toFixed(1)}s` : '—'],
+      ['Call time', ms ? `${(ms / 1000).toFixed(1)}s` : '—'],
       ['Prompt tokens', hasTokens ? fmt(prompt) : '—'], ['Generated', hasTokens ? fmt(gen) : '—'],
       ['Tokens / s', hasTokens && ms ? Math.round(gen / (ms / 1000)) : '—']];
     $('metrics').replaceChildren(...tiles.map(([label, value, good]) => h('div', {class: `metric${good ? ' good' : ''}`}, h('b', {}, value), h('span', {}, label))));
@@ -244,12 +254,13 @@
 
   // ---------- History ----------
   function renderHistory() {
+    document.querySelectorAll('.lessons li').forEach((item, i) => item.classList.toggle('current', i === Math.max(0, history.length - 1)));
     const box = $('history');
     if (!history.length) { box.replaceChildren(h('li', {class: 'empty'}, 'No steps yet.')); return; }
     box.replaceChildren(...history.map((s, i) => h('li', {},
       h('span', {class: 'history-n'}, i + 1),
       h('div', {}, h('b', {}, s.action), h('p', {}, s.observation)),
-      h('span', {class: `tag${s.planning ? ' plan' : ''}`}, `${s.planning ? 'planner · ' : ''}${s.calls} calls · ${(s.ms / 1000).toFixed(1)}s`))));
+      h('span', {class: `tag${s.planning ? ' plan' : ''}`}, `${s.planning ? 'planner · ' : ''}${provider === 'demo' ? 'scripted' : s.calls + ' calls · ' + (s.ms / 1000).toFixed(1) + 's'}`))));
   }
 
   function render(list, live) {
@@ -263,7 +274,13 @@
   // ---------- Actions ----------
   async function poll() {
     if (!sessionId) return;
-    try { const d = await request(`/api/events?session_id=${encodeURIComponent(sessionId)}`); render(d.events || [], true); renderKitchen(d.state, d.observation); }
+    const active = pollTimer;
+    try {
+      const d = await request(`/api/events?session_id=${encodeURIComponent(sessionId)}`);
+      if (!running || active !== pollTimer) return;
+      render(d.events || [], true);
+      renderKitchen(d.state, d.observation);
+    }
     catch { /* The step response reports failures; polling is only a live view. */ }
   }
 
@@ -274,7 +291,10 @@
       sessionId = d.session_id; completed = false; history = []; belief = new Map(); openCalls.clear();
       $('step-count').textContent = '0'; $('engine-model').textContent = (d.model || '').split('/').pop();
       renderKitchen(d.state, d.observation); render([], false); renderHistory();
-      notice('Episode ready. Run one step, or let it auto-run.');
+      if (provider === 'demo') {
+        running = false;
+        await runStep();
+      } else notice('Episode ready. Run one step, or let it auto-run.');
     } catch (err) { notice(err.message, 'error'); }
     finally { running = false; controls(); }
   }
@@ -287,7 +307,7 @@
     let ok = false;
     try {
       const d = await request('/api/step', {session_id: sessionId});
-      clearInterval(pollTimer);
+      clearInterval(pollTimer); pollTimer = null;
       completed = d.completed; render(d.events, false); renderKitchen(d.state, d.observation);
       belief = applyBelief(belief, d.events);
       for (const f of belief.values()) f.new = false;
@@ -295,10 +315,11 @@
       history.push({action: d.action, observation: d.observation, planning: d.events.some(e => e.stage === 'planning'),
         calls: calls.length, ms: calls.reduce((t, e) => t + e.data.ms, 0)});
       $('step-count').textContent = String(history.length); renderHistory();
-      notice(completed ? 'Task complete. The apple is in the fridge.' : 'Step done. Tap a model call to see its prompt and output.', completed ? 'done' : '');
+      const tip = provider === 'demo' ? (history.length === 1 ? 'Apple in hand. Run one step to see reflection catch a mistake.' : 'The planner opened the fridge. Run the last step to store the apple.') : 'Step done. Tap a model call to inspect its prompt and output.';
+      notice(completed ? 'Task complete. The apple is in the fridge.' : tip, completed ? 'done' : '');
       ok = true;
     } catch (err) {
-      clearInterval(pollTimer);
+      clearInterval(pollTimer); pollTimer = null;
       if (err.data && err.data.events) { render(err.data.events, false); renderKitchen(err.data.state, err.data.observation); }
       notice(err.message, 'error');
     } finally { running = false; controls(); }
@@ -310,7 +331,10 @@
   ui.auto.addEventListener('click', async () => {
     if (autoRun) { autoRun = false; controls(); notice('Auto-run stops after this step.'); return; }
     autoRun = true; controls();
-    while (autoRun && !completed && history.length < 12) { if (!await runStep()) break; }
+    while (autoRun && !completed && history.length < 12) {
+      if (!await runStep()) break;
+      if (provider === 'demo' && !completed) await new Promise(resolve => setTimeout(resolve, 1500));
+    }
     autoRun = false; controls();
   });
 

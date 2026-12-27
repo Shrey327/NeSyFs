@@ -87,3 +87,19 @@ class CommandLineTests(unittest.TestCase):
                             main.main()
                             agent.return_value.step.assert_called_once()
                     graph.return_value.close.assert_called_once_with()
+
+    def test_kitchen_cli_supplies_prerequisites_and_action_context(self):
+        settings = Settings("", "test-model", "", "", "", graph_backend="memory")
+        arguments = self.base_arguments + ["--environment", "kitchen-demo", "--max-steps", "2"]
+        with patch("sys.argv", arguments), contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(main.Settings, "from_env", return_value=settings), \
+                patch.object(main, "NeSyFSLanguageModel"), patch.object(main, "NeSyFSAgent") as agent:
+            agent.return_value.step.return_value = StepResult(
+                action="put apple in fridge", observation="Nothing changed.",
+                planning_used=False, reflection_attempts=1)
+            main.main()
+            task, context = agent.return_value.step.call_args.args[1:3]
+            self.assertIn("must be holding", task)
+            self.assertIn("Nothing changed.", context)
+            self.assertIn("hands are empty", context)
+            self.assertIn("An apple is on the table", context)

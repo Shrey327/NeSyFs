@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#050506">
   <title>NeSyFS Comparison Lab</title>
@@ -11,38 +12,31 @@
 </head>
 <body>
   <a class="skip" href="#lab">Skip to lab</a>
-  <header class="topbar lab-topbar">
-    <a class="brand" href="/"><span class="mark" aria-hidden="true">N</span><span>NeSyFS</span><em>Lab</em></a>
-    <span></span>
-    <a class="quiet" href="/">← Agent studio</a>
+  <header class="site-head">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true">N</span>NeSyFS</a>
+    <nav aria-label="Main">
+      <a href="/">Studio</a>
+      <a href="/catalog.html">Model catalog</a>
+      <a href="/evaluation.html" aria-current="page">Comparison lab</a>
+    </nav>
   </header>
 
   <main id="lab">
-    <section class="hero" aria-label="Comparison lab">
-      <div class="hero-main">
-        <div>
-          <span class="hero-kicker">Comparison lab</span>
-          <h1 class="hero-title">Compare the loops.</h1>
-          <p class="hero-copy">Six configurations on matched kitchen tasks. Inspect their actions, observations and recorded model outputs. These local measurements are not the paper's benchmark scores.</p>
-        </div>
-        <p class="hero-fine">No claim of statistical significance.</p>
+    <section class="intro">
+      <div>
+        <span class="eyebrow">Comparison lab</span>
+        <h1>Does memory help an agent finish?</h1>
+        <p>Give six agents the same tasks and decision budget. Try a hidden apple to see which agents remember where they looked and which repeat an action.</p>
       </div>
-      <ol class="method-list" aria-label="Configurations compared">
-        <li><span>01</span><div><h4>Reactive</h4><p>Last action and its result.</p></div></li>
-        <li><span>02</span><div><h4>History</h4><p>Adds every prior action and observation.</p></div></li>
-        <li><span>03</span><div><h4>ReAct-style</h4><p>Action history plus model-supplied rationale.</p></div></li>
-        <li><span>04</span><div><h4>Reflexion-style</h4><p>Can use feedback from previous attempts.</p></div></li>
-        <li><span>05</span><div><h4>Graph + reflection</h4><p>Retrieved facts and votes check proposals.</p></div></li>
-        <li><span>06</span><div><h4>Full adaptive</h4><p>Can fall back to particle planning.</p></div></li>
-      </ol>
+      <a class="chip" href="/catalog.html#results">Compare saved runs →</a>
     </section>
 
     <section class="experiment-grid">
       <form id="run-form" class="panel setup">
         <div class="panel-head"><h2>Set up a run</h2><span class="badge">Model-backed</span></div>
         <div class="provider-control">
-          <label for="provider">Model</label>
-          <div class="provider-row"><select id="provider" disabled><option>Checking providers…</option></select><button id="refresh-providers" type="button" class="chip">Check again</button></div>
+          <div class="provider-row"><strong>Models · up to 3</strong><button id="refresh-providers" type="button" class="chip">Check again</button></div>
+          <div id="provider" role="group" aria-label="Models"></div>
           <p id="provider-status" class="provider-status" role="status" aria-live="polite">Checking model availability…</p>
         </div>
         <fieldset><legend>Tasks</legend><div id="task-options" class="task-options"><p class="muted">Loading available tasks…</p></div></fieldset>
@@ -57,7 +51,16 @@
       </form>
 
       <article class="panel rules">
-        <div class="panel-head"><h2>How the tasks work</h2></div>
+        <h2>Agent architectures</h2>
+        <ol class="method-list" aria-label="Configurations compared">
+          <li><span>01</span><div><h4>Reactive</h4><p>Last action and its result.</p></div></li>
+          <li><span>02</span><div><h4>History</h4><p>Adds every prior action and observation.</p></div></li>
+          <li><span>03</span><div><h4>ReAct-style</h4><p>Action history plus model-supplied rationale.</p></div></li>
+          <li><span>04</span><div><h4>Reflexion-style</h4><p>Can use feedback from previous attempts.</p></div></li>
+          <li><span>05</span><div><h4>Graph + reflection</h4><p>Retrieved facts and votes check proposals.</p></div></li>
+          <li><span>06</span><div><h4>NeSyFS (full)</h4><p>Can fall back to particle planning.</p></div></li>
+        </ol>
+        <h2>How the tasks work</h2>
         <p>Every configuration gets the same starting layout and command rules. After that, observations report only what the last action did, so an agent has to keep track of state itself.</p>
         <p>The last action and its outcome are shown to the reactive policy. The other configurations may receive additional history, model feedback, or graph facts.</p>
         <p>Complex goals can need a key, washing, several objects, and closing a door or the tap. Success is checked against the simulator's real goal state.</p>
@@ -72,9 +75,9 @@
       <div id="live-events" class="live-events" role="log" aria-live="polite" aria-label="Latest agent events"></div>
     </section>
 
-    <section class="panel results-panel" aria-label="Experiment results">
+    <section class="panel results-panel" id="results" aria-label="Experiment results">
       <div class="results-toolbar">
-        <h2>Results</h2>
+        <h2>Single run results</h2><a class="text-link" href="/catalog.html#results">Compare across models →</a>
         <label class="run-select-label" for="run-select"><span class="metadata">Run</span><select id="run-select" disabled><option>No runs yet</option></select></label>
       </div>
       <div id="results-empty" class="results-empty"><strong>No measurements yet.</strong><p>Run a comparison to fill this table with recorded episodes.</p></div>

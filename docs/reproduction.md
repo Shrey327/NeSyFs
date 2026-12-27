@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | Unit tests | None | Behavior under controlled model and database fakes. |
 | Scripted kitchen walkthrough | None | The environment accepts a fixed three-action sequence. |
-| Agent-driven kitchen episode | OpenAI API + Neo4j | A model-backed run of this toy environment, if it completes. |
-| Local comparison lab | Neo4j + selected OpenAI or local MLX model | Matched runs of the included synthetic kitchen tasks; not a paper-benchmark evaluation. |
+| Agent-driven kitchen episode | Selected model + optional Neo4j | A model-backed run of this toy environment, if it completes. |
+| Local comparison lab | OpenAI, Hugging Face or local MLX + optional Neo4j | Matched runs of the included synthetic kitchen tasks; not a paper-benchmark evaluation. |
 | Paper benchmark reproduction | Not provided | Requires benchmark adapters, evaluation tooling and protocol alignment beyond this repository. |
 
 Install the locked dependencies before the first two checks; installation itself may need network access. Do not report either check as evidence of benchmark performance.
@@ -33,18 +33,22 @@ Copy [`.env.example`](../.env.example) to `.env`. Empty required values must be 
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | Required | API credential for `ChatOpenAI`. |
-| `NESYFS_MODEL` | `gpt-4.1-mini` | Model used by all LLM tasks. |
+| `OPENAI_API_KEY` | OpenAI only | OpenAI API credential. |
+| `HF_TOKEN` | Hugging Face only | Token with Inference Providers permission. Select a preset such as `hf_qwen4_35b`, `hf_qwen38_27b` or `hf_deepseek_flash`. |
+| `NESYFS_GRAPH` | `neo4j` in CLI | Set `memory` for temporary facts. The showcase defaults to memory when no Neo4j password is set. |
+| `NESYFS_MODEL` | `gpt-4.1-mini` | Model used for OpenAI requests. |
 | `NEO4J_URI` | `bolt://localhost:7687` | Database connection URI. |
 | `NEO4J_USERNAME` | `neo4j` | Database username. |
-| `NEO4J_PASSWORD` | Required | Database password. |
+| `NEO4J_PASSWORD` | Neo4j only | Database password. |
 | `NESYFS_REFLECTION_LIMIT` | `3` | Maximum reactive proposals with reflection before planning. |
 | `NESYFS_REFLECTION_SAMPLES` | `5` | Votes per proposal; acceptance uses `ceil(0.8 * samples)`. |
 | `NESYFS_PARTICLE_COUNT` | `6` | Number of simulated particles. |
 | `NESYFS_PLANNING_HORIZON` | `5` | Future rollout rounds in this implementation. |
 | `NESYFS_RETRIEVAL_LIMIT` | `100` | Maximum retrieved facts per graph query. |
 
-All five limits must be positive integers. Planner progress-weight temperature defaults to `1.0` in its Python constructor and has no environment-variable override. LLM generation temperature is fixed at `0` in `llm.py`.
+All five limits must be positive integers. Planner progress-weight temperature defaults to `1.0` in its Python constructor and has no environment-variable override. `NESYFS_POLICY_TEMPERATURE` and `NESYFS_SAMPLE_TEMPERATURE` default to zero. The benchmark sets the latter to 0.7.
+
+HF presets use the [chat completions router](https://huggingface.co/docs/inference-providers/en/tasks/chat-completion) with local schema validation and at most one correction. Model IDs and requested effort are defined in [catalog.py](../src/nesyfs/catalog.py). Qwen3.8 2.4T requests low effort with a 4,096-token output limit. Other presets use a 768-token limit, requesting no reasoning where configured. Router availability and upstream serving infrastructure may vary. Compare measured token counts with care because models may use different tokenizers and output limits.
 
 Changing `NESYFS_MODEL` alone does not reproduce the paper. Model support for structured output and generation parameters must be checked before choosing a different provider/model combination.
 
